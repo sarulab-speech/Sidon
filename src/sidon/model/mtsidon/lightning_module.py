@@ -401,7 +401,9 @@ class MTSidon(LightningModule):
     def separate_top(self, inputs: dict[str, Tensor], waveform_lengths: Tensor,
                      mixture: tuple[Tensor, Tensor, int], speakers: int = 2) -> tuple[Tensor, Tensor]:
         """A known speaker count: the diarizer's `speakers` most active channels of each mixture, in order of
-        arrival, one pass each (no threshold on the amount of speech). Returns [B, speakers, N] and the lengths."""
+        arrival, one pass each (no threshold on the amount of speech). Returns [B, speakers, N] and the lengths.
+        More than max_speakers are restored in groups of max_speakers, so that the memory in use stays that of
+        max_speakers passes."""
         self._check_inference(waveform_lengths)
         waveform, lengths, sample_rate = mixture
         waveform, lengths = waveform.to(self.device), lengths.to(self.device)
@@ -412,8 +414,13 @@ class MTSidon(LightningModule):
             target, background = top_activity(probs.float(), speakers, frames)
             targets.append(target[0])
             backgrounds.append(background[0])
-        waves = self.restore(inputs, waveform_lengths, torch.stack(targets), torch.stack(backgrounds))
-        return waves, waveform_lengths
+        target, background = torch.stack(targets), torch.stack(backgrounds)
+        group = self.max_speakers
+        if target.size(1) <= group:
+            return self.restore(inputs, waveform_lengths, target, background), waveform_lengths
+        waves = [self.restore(inputs, waveform_lengths, t, b)
+                 for t, b in zip(target.split(group, 1), background.split(group, 1))]
+        return torch.cat(waves, 1), waveform_lengths
 
     @torch.no_grad()
     def forward(self, mixture: Tensor, lengths: Tensor, sample_rate: int = 24000

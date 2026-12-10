@@ -614,6 +614,33 @@ class InferenceTests(unittest.TestCase):
         torch.testing.assert_close(waves[1:, :, :57600], alone, rtol=1e-4, atol=1e-5)
         torch.testing.assert_close(scores[1:], alone_scores)
 
+    def test_more_speakers_than_max_speakers_are_restored_in_groups(self):
+        """Six of the diarizer's channels with max_speakers 4: two calls of restore (4 and 2 speakers), joined in
+        order of arrival and equal to one call with all six; up to max_speakers it is one call."""
+        model = self.model
+        self.assertEqual(model.max_speakers, 4)
+        batch = mixture_batch(seconds=(3.0, 2.4))
+        inputs, lengths = mixture_features(batch)
+        mixture = (batch["noisy_mixture"], batch["input_wav_lens"], 24000)
+        spans = {c: [(20 + 40 * c, 80 + 40 * c, 0.9)] for c in range(6)}
+        seen = []
+        with patch.object(model.diarizer, "speaker_probabilities", side_effect=stand_in(spans)), \
+                self.recorded_restore(seen):
+            four, _ = model.separate_top(inputs, lengths, mixture, speakers=4)
+            self.assertEqual([tuple(t.shape[:2]) for t, _ in seen], [(2, 4)])
+            del seen[:]
+            six, out_lengths = model.separate_top(inputs, lengths, mixture, speakers=6)
+        self.assertEqual([tuple(t.shape[:2]) for t, _ in seen], [(2, 4), (2, 2)])
+        self.assertEqual((tuple(four.shape), tuple(six.shape)), ((2, 4, 72000), (2, 6, 72000)))
+        self.assertTrue(torch.equal(out_lengths, lengths))
+        target = torch.cat([t for t, _ in seen], 1)
+        background = torch.cat([b for _, b in seen], 1)
+        expected_target, expected_background = top_activity(probabilities(300, spans)[None], 6, 150)
+        torch.testing.assert_close(target[0], expected_target[0], rtol=0, atol=0)
+        torch.testing.assert_close(background[0], expected_background[0], rtol=0, atol=0)
+        torch.testing.assert_close(six, model.restore(inputs, lengths, target, background), rtol=1e-4, atol=1e-5)
+        self.assertTrue(bool((six[0].abs().amax(-1) > 0).all()))
+
     def test_a_known_speaker_count_takes_the_most_active_channels(self):
         model = self.model
         batch = mixture_batch(seconds=(3.0, 2.4))
