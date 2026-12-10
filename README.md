@@ -11,7 +11,7 @@ Large-scale text-to-speech (TTS) systems are bottlenecked by the scarcity of cle
 
 Sidon consists of two stages: a w2v-BERT 2.0 feature predictor finetuned to cleanse representations from degraded speech, and a vocoder trained to synthesise restored waveforms from those features. The stack achieves restoration quality comparable to Miipher—Google's internal speech restoration pipeline—while running up to 500× faster than real time on a single GPU. We also observe that training downstream TTS models on Sidon-cleansed automatic speech recognition corpora improves zero-shot synthesis quality. This repository releases the code, configs, and models needed to reproduce Sidon's dataset cleansing workflow for the community.
 
-This repository ships three models:
+This repository ships four models:
 
 - **Sidon** ([arXiv:2509.17052](https://arxiv.org/abs/2509.17052)) — the
   single-speaker speech restoration pipeline described above.
@@ -21,6 +21,10 @@ This repository ships three models:
 - **DialogueSidon2** — a two-speaker dialogue separator and restorer that reads
   both speakers' SSL-VAE latents directly from the mixture in one forward pass.
   See the [DialogueSidon2 section](#dialoguesidon2--direct-readout-dialogue-separation).
+- **MT-Sidon** — speaker-activity-guided joint target speech extraction and
+  restoration for recordings of one to four speakers: a frozen diarizer tells
+  the model who speaks when, and each forward pass restores one speaker.
+  See the [MT-Sidon section](#mt-sidon--speaker-activity-guided-extraction-and-restoration).
 
 ## Requirements
 
@@ -54,6 +58,15 @@ under [CC BY-NC 4.0](https://github.com/facebookresearch/flow_matching/blob/main
 For version 1.0.10, its [PyPI metadata](https://pypi.org/project/flow-matching/1.0.10/)
 also lists an MIT classifier, which conflicts with the license included in
 the source distribution. Do not infer its license from that classifier alone.
+
+Two MT-Sidon modules, `src/sidon/model/mtsidon/sortformer.py` and
+`sortformer_streaming.py`, contain code copied from
+[nemotron-diar-trt](https://github.com/Wataru-Nakata/nemotron-diar-trt) under
+the [Apache License 2.0](LICENSES/Apache-2.0.txt); their headers list the
+changes. The diarizer weights MT-Sidon loads are NVIDIA's
+[Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization),
+distributed under that model card's license (OpenMDW-1.1); they are downloaded
+from NVIDIA's repository and are not part of this repository.
 
 Published checkpoints have separate model-card licenses:
 [Sidon v0.1](https://huggingface.co/sarulab-speech/sidon-v0.1) is marked MIT,
@@ -367,6 +380,131 @@ card).
 
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -p 'test_dialoguesidon2*.py'
+```
+
+The tests run on CPU with tiny random models and synthetic data.
+
+## MT-Sidon — speaker-activity-guided extraction and restoration
+
+MT-Sidon turns a degraded monaural recording of one to four speakers into one
+clean 24 kHz track per speaker. A frozen speaker diarizer estimates each
+speaker's activity, and the model extracts and restores **one target speaker
+per forward pass**, given that speaker's activity and the activity of everybody
+else; running it once per detected speaker gives all tracks. Like
+DialogueSidon2 it predicts SSL-VAE latents directly, without sampling, so the
+same input always gives the same output. No enrollment utterance is needed; one
+can be used to pick a single target speaker.
+
+### Architecture
+
+- **Diarizer** — NVIDIA's streaming Sortformer
+  ([Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)),
+  frozen, in a plain-PyTorch port: eight channels of speaker probabilities
+  every 10 ms.
+- **Speaker kernels** — after the feature projection of `facebook/w2v-bert-2.0`,
+  two residual MLPs add the frames masked by the target speaker's activity and
+  the frames masked by the other speakers' activity (their maximum). The masks
+  only condition the encoder; nothing forces the output to follow them.
+- **Conditioner and readout head** — all 24 encoder layers, fully fine-tuned,
+  then Linear(1024→1280) and an MLP (1280→1280, GELU, 1280→32) that gives the
+  target speaker's 32-dimensional latents at 50 Hz, trained with an MSE against
+  the standardized latents of the clean track.
+- **SSL-VAE** — DialogueSidon2's stage 1 model, frozen: its encoder provides the
+  training targets and its decoder renders the predicted latents at 24 kHz.
+- **Which speakers** — by default the speakers the diarizer detects (at least
+  1 s of activity above 0.5, at most the four most active), in order of arrival.
+  With a known speaker count, the most active channels are taken instead. With
+  an enrollment utterance, the enrollment is prepended at the diarizer's input
+  and the channel most active over it gives the target's activity; if that
+  channel has under 1 s of speech in the recording, the detected speakers are
+  restored and the one closest to the enrollment by WavLM speaker verification
+  is taken.
+- **Long inputs** — recordings of up to 120 s are processed in one pass, as in
+  the released model's evaluations. Longer ones are diarized as a whole in
+  streaming mode, so that a channel keeps its speaker, and restored in 30 s
+  windows whose latents are joined per speaker before decoding. This path was
+  not part of those evaluations.
+
+### Code layout
+
+- `src/sidon/model/mtsidon/` — the diarizer (`sortformer.py`,
+  `sortformer_streaming.py`), the speaker kernels and the activity rules
+  (`speaker_kernel.py`) and the Lightning module (`lightning_module.py`). The
+  SSL-VAE, the readout head and the optimizer helpers are DialogueSidon2's.
+- `src/sidon/mtsidon/` — the data module (`data.py`), the Hydra training entry
+  (`train.py`), inference (`infer.py`) and release packaging (`release.py`).
+- `config/mtsidon.yaml` and `config/{model,data,train}/mtsidon.yaml` — the
+  settings of the released model.
+- `scripts/mtsidon/` — launch scripts for training and release packaging.
+- `spaces/mtsidon/` — the Gradio demo.
+
+### Training
+
+1. **SSL-VAE and latent statistics** — steps 2 and 3 of the
+   [DialogueSidon2 training](#training-1) (MT-Sidon uses the same stage 1 model).
+2. **Diarizer weights** — `Nemotron-3-Diarization.nemo` from NVIDIA's model
+   repository.
+3. **Data** — two kinds of shards:
+   - two-speaker conversation shards in DialogueSidon2's format (clean
+     per-speaker tracks and a degraded mixture; the released model used
+     Fisher and CallHome, OpenYap-1k and Basis Conversations 1500). 30 s segments of
+     different conversations are stacked into mixtures of one to four
+     speakers, in parallel or taking turns;
+   - pre-rendered single-speaker samples, a quarter of the training samples
+     (10 % from eight clean-speech corpora, 15 % from FLEURS-R): each sample
+     holds the clean speech (`targets.flac`), its degraded version
+     (`mixture.flac`) and `meta.json`, as `src/sidon/mtsidon/data.py`
+     documents.
+
+   For half of the mixtures the activities come from the diarizer, for the
+   others from the clean tracks.
+4. **Training** (the released model: 4 nodes × 8 GPUs, 8 mixtures of 30 s per
+   GPU, 100k steps):
+
+   ```bash
+   VAE_CHECKPOINT=runs/ssl_vae/.../final.ckpt STATISTICS=runs/latent_statistics.pt \
+   DIARIZER=models/Nemotron-3-Diarization.nemo \
+   TRAIN_URLS=/data/fisher_callhome/train,/data/openyap/train,/data/basis/train \
+   VAL_URLS=/data/openyap/valid,/data/basis/valid \
+   CORPUS_URLS=$S/libritts_r,$S/vctk,$S/ears,$S/jvs,$S/expresso,$S/bibletts,$S/hifi_captain,$S/jsut \
+   FLEURS_URLS=$S/fleurs_r OUTPUT_DIR=runs/mtsidon bash scripts/mtsidon/train.sh
+   ```
+
+5. **Release** — `model.safetensors` and `config.json`, without the diarizer's
+   weights:
+
+   ```bash
+   CHECKPOINT=runs/mtsidon/.../final.ckpt OUTPUT_DIR=release bash scripts/mtsidon/export.sh
+   ```
+
+### Inference
+
+```bash
+# Every detected speaker of each recording (any length)
+python -m sidon.mtsidon.infer --model ./release --output-dir ./out meeting.wav call.flac
+# A known number of speakers (recordings of at most 120 s)
+python -m sidon.mtsidon.infer --model ./release --output-dir ./out --speakers 2 dialogue.wav
+# One target speaker, named by an enrollment utterance (recordings of at most 120 s)
+python -m sidon.mtsidon.infer --model ./release --output-dir ./out --enrollment target.wav mixture.wav
+```
+
+`--model` is a release directory or a training checkpoint. The outputs are
+`<name>_speaker<k>.wav`, in order of arrival, or `<name>_target.wav`, at 24 kHz.
+The diarizer's weights are downloaded from NVIDIA's repository on first use
+(`--diarizer` names a local `.nemo` file instead).
+
+The released model was trained and evaluated with the attention kernels of
+[w2v-bert-fast](https://github.com/Wataru-Nakata/w2v-bert-fast) (CUDA only).
+The default here is this repository's own attention module, which needs no
+extra package; its outputs differ from the other's by floating-point rounding
+(waveforms agree to about 40 to 60 dB). To use the same kernels, install that
+package and pass `--ssl-attention w2vbert_fast` (or set
+`model.cfg.ssl_attention=w2vbert_fast` for training).
+
+### Tests
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -p 'test_mtsidon*.py'
 ```
 
 The tests run on CPU with tiny random models and synthetic data.
