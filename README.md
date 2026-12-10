@@ -4,6 +4,7 @@
 [![Sidon Gradio Demo](https://img.shields.io/badge/Sidon-Gradio%20demo-orange.svg)](https://huggingface.co/spaces/sarulab-speech/sidon_demo_beta)
 [![DialogueSidon Gradio Demo](https://img.shields.io/badge/DialogueSidon-Gradio%20demo-orange.svg)](https://huggingface.co/spaces/sarulab-speech/DialogueSidon-demo)
 [![DialogueSidon2 Gradio Demo](https://img.shields.io/badge/DialogueSidon2-Gradio%20demo-orange.svg)](https://huggingface.co/spaces/sarulab-speech/DialogueSidon2-demo)
+[![MT-Sidon Gradio Demo](https://img.shields.io/badge/MT--Sidon-Gradio%20demo-orange.svg)](https://huggingface.co/spaces/sarulab-speech/MT-Sidon-demo)
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-demo)](https://huggingface.co/spaces/Wataru/SidonSamples)
 
 
@@ -395,6 +396,10 @@ DialogueSidon2 it predicts SSL-VAE latents directly, without sampling, so the
 same input always gives the same output. No enrollment utterance is needed; one
 can be used to pick a single target speaker.
 
+- Pretrained model (CC BY-NC 4.0): [sarulab-speech/MT-Sidon](https://huggingface.co/sarulab-speech/MT-Sidon)
+- Demo: [sarulab-speech/MT-Sidon-demo](https://huggingface.co/spaces/sarulab-speech/MT-Sidon-demo)
+- Audio samples: [sarulab-speech/MT-Sidon-samples](https://huggingface.co/spaces/sarulab-speech/MT-Sidon-samples)
+
 ### Architecture
 
 - **Diarizer** — NVIDIA's streaming Sortformer
@@ -488,7 +493,9 @@ python -m sidon.mtsidon.infer --model ./release --output-dir ./out --speakers 2 
 python -m sidon.mtsidon.infer --model ./release --output-dir ./out --enrollment target.wav mixture.wav
 ```
 
-`--model` is a release directory or a training checkpoint. The outputs are
+`--model` is a release directory or a training checkpoint; the released model
+is downloaded with
+`huggingface-cli download sarulab-speech/MT-Sidon --local-dir release`. The outputs are
 `<name>_speaker<k>.wav`, in order of arrival, or `<name>_target.wav`, at 24 kHz.
 The diarizer's weights are downloaded from NVIDIA's repository on first use
 (`--diarizer` names a local `.nemo` file instead).
