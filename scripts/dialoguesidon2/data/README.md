@@ -540,7 +540,9 @@ The producer tests that need pyroomacoustics are skipped when it cannot be loade
   using specific data, you must carry out that request yourself in every copy you hold. The tables and manifests
   keep the segment, speaker and conversation ids needed to find the affected windows.
 * **LibriTTS-R**: Koizumi et al., 2023, CC BY 4.0.
-* **CallHome and Fisher**: Linguistic Data Consortium; a licence from the LDC is required, and nothing derived from
-  them is distributed here.
+* **CallHome and Fisher**: Linguistic Data Consortium; a licence from the LDC is required. No audio, no transcripts
+  and no value of a single conversation are distributed here. The MT-Sidon recipe ships parameters of a pause model
+  that were selected to match timing statistics of conversations, these corpora's among them (see
+  [`../../mtsidon/data/README.md`](../../mtsidon/data/README.md), "Licences and attribution").
 * **Sidon v0.1**: `sarulab-speech/sidon-v0.1` on the Hugging Face Hub, used for restoration.
 * **DNSMOS P.835** (optional Basis step): Microsoft, `sig_bak_ovr.onnx` from the DNS Challenge repository.

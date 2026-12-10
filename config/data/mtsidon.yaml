@@ -1,0 +1,49 @@
+# MT-Sidon data (sidon.mtsidon.data.MixtureDataModule). Two-speaker conversation records of 120 s are cut into 30 s
+# segments, and segments of different conversations are stacked into mixtures of 1 to 4 speakers. A quarter of the
+# training samples are single-speaker samples instead. Validation stacks its shards the same way with a fixed seed
+# and reads no single-speaker source.
+# The order of the entries of train_urls, of the two sources and of the eight choices is part of the data order.
+datamodule:
+  _target_: sidon.mtsidon.data.MixtureDataModule
+  # Conversation shard directories or .tar files (records with input_wav.pth and noisy_input_wav.pth). The released
+  # model: three roots in this order (Fisher and CallHome, OpenYap-1k, Basis Conversations 1500).
+  train_urls: ???
+  val_urls: ???  # the released model: the valid shards of OpenYap-1k and of Basis Conversations 1500, in this order
+  batch_size: 8  # mixtures per GPU (the released model: 32 GPUs, 256 mixtures per step)
+  val_batch_size: null  # null: batch_size
+  num_workers: 8
+  segment_seconds: 30
+  # Runs with one data_seed read the training data in the same order (the released model used another string).
+  data_seed: mtsidon
+  stack:
+    slots: 4  # target rows per mixture
+    counts: [1, 4]  # speakers per mixture: n ~ U{1..4}, from ceil(n / 2) segments of different conversations
+    min_active_s: 1.0  # a present speaker is `active` (drawn as a target) with at least this much speech
+    turn_taking: 0.5  # probability that the stacked conversations take turns instead of running in parallel
+    min_block_s: 3.0  # the shortest turn-taking block
+    boundary_overlap_s: 1.0  # the largest overlap of two conversations at a block boundary
+  # Pre-rendered single-speaker shards (targets.flac, mixture.flac, meta.json). One draw u per training sample:
+  # u < 0.10 takes the first source, u < 0.25 the second, otherwise the next stacked mixture. Every source and
+  # choice needs at least one shard per rank and worker (the released model: 32 ranks x 8 workers).
+  single_speaker_sources:
+    - fraction: 0.10
+      # One of eight corpora per draw, with a probability proportional to its weight.
+      choices:
+        - urls: ???  # LibriTTS-R
+          weight: 151948
+        - urls: ???  # VCTK
+          weight: 52998
+        - urls: ???  # EARS
+          weight: 51991
+        - urls: ???  # JVS
+          weight: 47975
+        - urls: ???  # Expresso
+          weight: 3412
+        - urls: ???  # BibleTTS
+          weight: 1924
+        - urls: ???  # Hi-Fi-CAPTAIN
+          weight: 1812
+        - urls: ???  # JSUT
+          weight: 436
+    - fraction: 0.15
+      urls: ???  # FLEURS-R

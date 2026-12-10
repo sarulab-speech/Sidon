@@ -1,0 +1,47 @@
+# MT-Sidon (sidon.model.mtsidon.lightning_module.MTSidon).
+# w2v-BERT 2.0 (all 24 layers, fully fine-tuned) reads the noisy mixture; speaker kernels inject the target
+# speaker's activity and the other speakers' activity after the feature projection, and a readout head predicts the
+# target speaker's standardized SSL-VAE latents, trained with an MSE. The activities come from a frozen Sortformer
+# diarizer for half of the training mixtures and from the clean tracks for the others.
+lightning_module:
+  _target_: sidon.model.mtsidon.lightning_module.MTSidon
+  _recursive_: false
+
+cfg:
+  vae_checkpoint: ???  # SSL-VAE stage checkpoint (SSLVAEModule final.ckpt); its weights stay frozen
+  statistics_path: ???  # latent statistics of that checkpoint (sidon.dialoguesidon2.statistics)
+  sample_posterior: true  # targets are posterior draws (false: posterior means)
+  diarizer:
+    checkpoint: ???  # Nemotron-3-Diarization.nemo (https://huggingface.co/nvidia/Nemotron-3-Diarization); frozen
+  conditioner:
+    name: facebook/w2v-bert-2.0
+    layers: 24
+    gradient_checkpointing: false
+  kernels:
+    dropout: 0.5
+    diarized_fraction: 0.5  # share of the training mixtures whose activities are the diarizer's
+    single_speaker_union: true  # one present speaker: every diarizer channel is that speaker's
+    max_speakers: 4  # speakers restored per window when the count is unknown
+  readout:
+    hidden: 1280
+  efficient_ssl_attention: true
+  # relative_key: this repository's attention. w2vbert_fast: https://github.com/Wataru-Nakata/w2v-bert-fast (CUDA),
+  # which trained the released model and is faster; the two differ by floating-point rounding.
+  ssl_attention: relative_key
+  performance:
+    compile_ssl: true  # torch.compile of each w2v-BERT layer
+    flex_ssl_attention: true  # FlexAttention for the frozen VAE encoder when compiled
+  loss:
+    assignment_weight: 1.0
+  optim:
+    fused: true
+    lr: 1.0e-4  # speaker kernels and readout head
+    conditioner_lr: 2.0e-5  # w2v-BERT conditioner
+    betas: [0.9, 0.95]
+    weight_decay: 0.01
+    warmup_steps: 2000  # linear warmup, then constant
+    cooldown_start: 80000  # linear decay from here to min_lr_ratio at max_steps
+    min_lr_ratio: 0.0
+    max_steps: ${train.trainer.max_steps}
+    max_grad_norm: 1.0  # gradient clipping (total norm)
+    skip_grad_norm: null  # skip updates above this norm; null skips only non-finite updates
