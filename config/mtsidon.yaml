@@ -1,0 +1,11 @@
+# MT-Sidon (python -m sidon.mtsidon.train): speech restoration and speaker-activity-guided extraction of one to
+# four speakers. The defaults are the released model's settings; the paths marked ??? must be given. The frozen
+# SSL-VAE checkpoint and its latent statistics are files as the DialogueSidon2 steps write them
+# (model=dialoguesidon2_ssl_vae and sidon.dialoguesidon2.statistics). See scripts/mtsidon/ for the launch commands.
+defaults:
+  - data: mtsidon
+  - model: mtsidon
+  - train: mtsidon
+  - _self_
+
+seed: 42
