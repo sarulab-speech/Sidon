@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for candidate in (HERE / "src", HERE.parents[1] / "src"):
+for candidate in (HERE / "src", HERE.parent.parent / "src"):
     if (candidate / "sidon" / "mtsidon").is_dir():
         sys.path.insert(0, str(candidate))
         break
