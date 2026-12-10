@@ -119,8 +119,9 @@ def restore_target(mixture, enrollment):
 
 
 if HAS_SPACES:
-    restore_speakers = spaces.GPU(restore_speakers)
-    restore_target = spaces.GPU(restore_target)
+    get_model()  # loaded at startup, so that a GPU call only moves the model and runs it
+    restore_speakers = spaces.GPU(duration=120)(restore_speakers)
+    restore_target = spaces.GPU(duration=120)(restore_target)
 
 
 with gr.Blocks(title="MT-Sidon: multi-speaker speech restoration") as demo:
