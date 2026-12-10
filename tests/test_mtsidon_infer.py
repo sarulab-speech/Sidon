@@ -90,18 +90,18 @@ class OnePassTests(unittest.TestCase):
         torch.testing.assert_close(tracks, restored(self.model, self.wave, target, background), rtol=1e-4, atol=1e-5)
         self.assertTrue(differ(tracks[0], tracks[1]))
 
-    def test_a_speaker_with_exactly_one_second_of_speech_is_restored(self):
-        """One second above 0.5 makes a channel a detected speaker (detected_activity, and the windows of long
-        recordings keep it): the one-pass path restores it too."""
+    def test_a_speaker_needs_more_than_one_second_of_speech_to_be_restored(self):
+        """A channel with exactly one second above 0.5 is a detected speaker for detected_activity (a score of
+        exactly 0.5), but the one-pass path restores the speakers with more than that."""
         p = probabilities(300, {5: [(20, 150, 0.9)], 0: [(100, 200, 0.8)]})  # 1.3 s and exactly 1.0 s
         self.assertEqual(detected_activity(p, 150, return_channels=True)[3].tolist(), [5, 0])
         with self.subTest("next to another speaker"), diarizer(self.model, p):
             tracks, nobody = infer.separate_window(self.model, self.wave)
-            self.assertEqual((tuple(tracks.shape), nobody), ((2, 72000), False))
-        # Alone in the input, it is a detected speaker and not the fallback for nobody.
+            self.assertEqual((tuple(tracks.shape), nobody), ((1, 72000), False))
+        # Alone in the input, nobody has enough speech: the fallback restores the channel and raises the flag.
         with self.subTest("alone"), diarizer(self.model, probabilities(300, {0: [(100, 200, 0.8)]})):
             alone, nobody = infer.separate_window(self.model, self.wave)
-            self.assertEqual((tuple(alone.shape), nobody), ((1, 72000), False))
+            self.assertEqual((tuple(alone.shape), nobody), ((1, 72000), True))
 
     def test_when_nobody_is_detected_the_most_active_channel_is_restored_and_flagged(self):
         for p, channel in ((probabilities(300, {4: [(50, 130, 0.9)], 1: [(150, 200, 0.7)]}), 4),  # 0.8 s and 0.5 s

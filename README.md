@@ -411,7 +411,7 @@ can be used to pick a single target speaker.
   the standardized latents of the clean track.
 - **SSL-VAE** — DialogueSidon2's stage 1 model, frozen: its encoder provides the
   training targets and its decoder renders the predicted latents at 24 kHz.
-- **Which speakers** — by default the speakers the diarizer detects (at least
+- **Which speakers** — by default the speakers the diarizer detects (more than
   1 s of activity above 0.5, at most the four most active), in order of arrival.
   With a known speaker count, the most active channels are taken instead. With
   an enrollment utterance, the enrollment is prepended at the diarizer's input
@@ -434,7 +434,7 @@ can be used to pick a single target speaker.
 - `src/sidon/mtsidon/` — the data module (`data.py`), the Hydra training entry
   (`train.py`), inference (`infer.py`) and release packaging (`release.py`).
 - `config/mtsidon.yaml` and `config/{model,data,train}/mtsidon.yaml` — the
-  settings of the released model.
+  settings of the released model, except the data seed.
 - `scripts/mtsidon/` — launch scripts for training and release packaging.
 - `spaces/mtsidon/` — the Gradio demo.
 
@@ -497,7 +497,7 @@ The released model was trained and evaluated with the attention kernels of
 [w2v-bert-fast](https://github.com/Wataru-Nakata/w2v-bert-fast) (CUDA only).
 The default here is this repository's own attention module, which needs no
 extra package; its outputs differ from the other's by floating-point rounding
-(waveforms agree to about 40 to 60 dB). To use the same kernels, install that
+(waveforms agreed to 36 to 62 dB on test recordings). To use the same kernels, install that
 package and pass `--ssl-attention w2vbert_fast` (or set
 `model.cfg.ssl_attention=w2vbert_fast` for training).
 

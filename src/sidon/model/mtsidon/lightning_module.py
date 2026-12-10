@@ -33,7 +33,7 @@ def optimize_attention(model: nn.Module, backend: str = "relative_key") -> None:
     relative_key (default): this repository's RelativeKeyAttention, with no extra dependency.
     w2vbert_fast: the w2v-bert-fast package (https://github.com/Wataru-Nakata/w2v-bert-fast, Apache-2.0; fused
     Triton kernels, CUDA only). The released MT-Sidon was trained and evaluated with it; the two backends differ
-    by floating-point rounding (waveforms agree to about 40 to 60 dB)."""
+    by floating-point rounding (waveforms agreed to 36 to 62 dB on test recordings)."""
     if backend not in SSL_ATTENTION:
         raise ValueError(f"ssl_attention must be one of {SSL_ATTENTION}, not {backend!r}")
     if backend == "relative_key":

@@ -8,7 +8,7 @@ Each input is mixed to mono, scaled to a peak of 0.9 and resampled to 24 kHz.
 
 Inputs of at most 120 s take one pass, as in the released model's evaluations. The frozen diarizer runs once over
 the whole input, and one model pass restores each speaker:
-- by default the speakers the diarizer detects (at least 1 s of activity above 0.5; the four most active if more), in
+- by default the speakers the diarizer detects (more than 1 s of activity above 0.5; the four most active if more), in
   order of arrival; if it detects nobody, its most active channel (separate_window);
 - with --speakers N, the N most active channels, whatever their amount of speech (separate_known);
 - with --enrollment, the one speaker of the enrollment utterance (extract_target): the enrollment and 0.5 s of silence
@@ -58,11 +58,12 @@ def _features(model, wave: Tensor) -> tuple[dict[str, Tensor], Tensor, Tensor, T
 
 @torch.inference_mode()
 def separate_window(model, wave: Tensor) -> tuple[Tensor, bool]:
-    """wave [N] at 24 kHz (at most 120 s) -> the detected speakers' tracks [K, N] in order of arrival, and whether
-    the diarizer detected nobody: then K = 1, its most active channel with no minimum of speech."""
+    """wave [N] at 24 kHz (at most 120 s) -> the tracks [K, N] of the detected speakers with more than MIN_SPEECH_S
+    of activity (a score above 0.5), in order of arrival, and whether there is none: then K = 1, the diarizer's most
+    active channel with no minimum of speech."""
     row, lengths, inputs, output_lengths = _features(model, wave)
     waves, scores, _ = model.separate_detected(inputs, output_lengths, (row, lengths, SR))
-    kept = scores[0] >= 0.5  # exactly 0.5: a speaker with exactly MIN_SPEECH_S of speech
+    kept = scores[0] > 0.5  # more than MIN_SPEECH_S of activity
     if bool(kept.any()):
         return waves[0, kept, :wave.size(-1)].float().cpu(), False
     probabilities = model.diarizer.speaker_probabilities(row, SR)
@@ -222,8 +223,10 @@ def window_latents(model, wave: Tensor, probabilities: Tensor, starts_s: list[fl
         _, _, inputs, _ = _features(model, piece / peak * 0.9 if peak > 0 else piece)
         p0 = int(round(start_s * 100))
         probs = probabilities[p0:p0 + int(round(window_s * 100))].to(model.device).float()
-        target, background, _, channels = detected_activity(probs, inputs["input_features"].size(1),
-                                                            limit=model.max_speakers, return_channels=True)
+        target, background, score, channels = detected_activity(probs, inputs["input_features"].size(1),
+                                                                limit=model.max_speakers, return_channels=True)
+        kept = score > 0.5  # as separate_window: more than MIN_SPEECH_S of activity
+        target, background, channels = target[kept], background[kept], channels[kept]
         start = int(round(start_s * FRAMES_PER_SECOND))
         if target.size(0) == 0:
             windows.append((start, [], None))
