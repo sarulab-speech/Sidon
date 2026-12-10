@@ -34,7 +34,7 @@ from sidon.dialoguesidon2.infer import prepare
 from sidon.mtsidon.infer import MAX_SECONDS, SR, SpeakerVerifier, extract_target, separate
 from sidon.mtsidon.release import load_release
 
-MAX_TRACKS = 8  # the diarizer's channels: a long recording can hold more than four speakers
+MAX_TRACKS = 8  # the diarizer's channels: the most speakers a recording can give or a user can ask for
 _state: dict = {}
 
 
@@ -139,8 +139,13 @@ with gr.Blocks(title="MT-Sidon: multi-speaker speech restoration") as demo:
         with gr.Row():
             with gr.Column():
                 all_input = gr.Audio(label="Recording", type="numpy")
-                all_count = gr.Radio(["auto", "1", "2", "3", "4"], value="auto", label="Number of speakers",
-                                     info="auto: the speakers the diarizer detects (at most four per 30 s window)")
+                all_count = gr.Radio(["auto", *map(str, range(1, MAX_TRACKS + 1))], value="auto",
+                                     label="Number of speakers",
+                                     info="auto: the speakers the diarizer detects (at most four per 30 s "
+                                          "window). A number: that many of the diarizer's most active "
+                                          "channels (recordings of at most 120 s). Choose the true count: "
+                                          "a channel without speech still gives a track. The model was "
+                                          "trained on mixtures of up to four speakers.")
                 all_button = gr.Button("Restore", variant="primary")
             with gr.Column():
                 all_status = gr.Textbox(label="Result", interactive=False)
