@@ -435,7 +435,9 @@ can be used to pick a single target speaker.
   (`train.py`), inference (`infer.py`) and release packaging (`release.py`).
 - `config/mtsidon.yaml` and `config/{model,data,train}/mtsidon.yaml` — the
   settings of the released model, except the data seed.
-- `scripts/mtsidon/` — launch scripts for training and release packaging.
+- `scripts/mtsidon/` — launch scripts for training and release packaging;
+  `scripts/mtsidon/data/` holds the pipeline that produced the single-speaker
+  training samples (see [its README](scripts/mtsidon/data/README.md)).
 - `spaces/mtsidon/` — the Gradio demo.
 
 ### Training
@@ -451,10 +453,8 @@ can be used to pick a single target speaker.
      different conversations are stacked into mixtures of one to four
      speakers, in parallel or taking turns;
    - pre-rendered single-speaker samples, a quarter of the training samples
-     (10 % from eight clean-speech corpora, 15 % from FLEURS-R): each sample
-     holds the clean speech (`targets.flac`), its degraded version
-     (`mixture.flac`) and `meta.json`, as `src/sidon/mtsidon/data.py`
-     documents.
+     (10 % from eight clean-speech corpora, 15 % from FLEURS-R), written by
+     `scripts/mtsidon/data/`.
 
    For half of the mixtures the activities come from the diarizer, for the
    others from the clean tracks.
