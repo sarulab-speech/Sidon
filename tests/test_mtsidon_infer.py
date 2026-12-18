@@ -162,6 +162,41 @@ class OnePassTests(unittest.TestCase):
             self.assertEqual((known.call_count, diarize.call_count), (1, 1))
 
 
+class LevelMatchingTests(unittest.TestCase):
+    """Optional matching of the summed separated tracks to the raw input level."""
+
+    def test_scales_summed_tracks_to_the_reference_rms_and_keeps_balance(self):
+        reference = noise(48000, seed=10, scale=0.04)
+        tracks = torch.stack((noise(48000, seed=11, scale=0.01), noise(48000, seed=12, scale=0.02)))
+        matched = infer.match_mixture_level(tracks, reference)
+
+        def rms(x):
+            return float(x.square().mean().sqrt())
+
+        self.assertAlmostEqual(rms(matched.sum(0)), rms(reference), places=6)
+        self.assertAlmostEqual(float(matched[0, 0] / tracks[0, 0]), float(matched[1, 0] / tracks[1, 0]),
+                               places=5)
+        zeros = torch.zeros_like(tracks)
+        self.assertTrue(torch.equal(infer.match_mixture_level(zeros, reference), zeros))
+
+    def test_separate_only_matches_the_level_when_requested(self):
+        model = tiny_mtsidon()
+        raw = noise(3 * SR, seed=4, scale=0.2)
+        tracks = torch.stack((noise(3 * SR, seed=5, scale=0.01), noise(3 * SR, seed=6, scale=0.02)))
+        with patch.object(infer, "separate_window", return_value=(tracks, False)):
+            plain = infer.separate(model, raw, SR)
+            matched = infer.separate(model, raw, SR, match_input_level=True)
+        torch.testing.assert_close(plain, tracks, rtol=0, atol=0)
+        torch.testing.assert_close(matched, infer.match_mixture_level(tracks, raw), rtol=0, atol=0)
+
+    def test_reference_is_raw_24k_mono_before_input_normalization(self):
+        stereo = torch.stack((noise(32000, seed=7, scale=0.1), noise(32000, seed=8, scale=0.2)))
+        reference = infer.reference_waveform(stereo, 16000)
+        expected = torchaudio.functional.resample(stereo.mean(0), 16000, SR)
+        self.assertEqual(tuple(reference.shape), (48000,))
+        torch.testing.assert_close(reference, expected, rtol=0, atol=0)
+
+
 class EnrollmentTests(unittest.TestCase):
     """One enrolled speaker: the enrollment is prepended at the diarizer's input and names the target's channel."""
 
@@ -760,6 +795,16 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(tuple(track.shape), (48000,))
             torch.testing.assert_close(track, reference, rtol=0, atol=1e-4)
 
+    def test_the_input_level_can_be_matched(self):
+        self.run_main("--speakers", "2", "--match-input-level")
+        tracks = self.written()
+        wave, rate = torchaudio.load(str(self.wav))
+        expected = infer.separate(release.load_release(self.release), wave, rate, 2,
+                                  match_input_level=True)
+        self.assertEqual(sorted(tracks), ["talk_speaker1.wav", "talk_speaker2.wav"])
+        for track, reference in zip(tracks.values(), expected):
+            torch.testing.assert_close(track, reference, rtol=0, atol=1e-4)
+
     def test_an_enrollment_writes_the_target_speaker(self):
         """1.5 s of enrollment: 36,000 samples at 24 kHz and a prefix of 48,000. Channel 1 speaks over the
         enrollment and 1.5 s in the mixture: the anchor is used, and the verifier is built but not asked."""
@@ -783,7 +828,8 @@ class CommandLineTests(unittest.TestCase):
         self.assertGreater(float(tracks["talk_target.wav"].abs().max()), 0.0)
 
     def test_options_that_exclude_each_other_are_refused(self):
-        for options in (("--speakers", "0"), ("--speakers", "2", "--enrollment", str(self.enrollment))):
+        for options in (("--speakers", "0"), ("--speakers", "2", "--enrollment", str(self.enrollment)),
+                        ("--match-input-level", "--enrollment", str(self.enrollment))):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.run_main(*options)
         self.assertFalse(self.out.exists())
