@@ -4,7 +4,9 @@
   python -m sidon.mtsidon.infer --model <release dir> --output-dir out/ --speakers 2 dialogue.wav
   python -m sidon.mtsidon.infer --model <release dir> --output-dir out/ --enrollment target.wav mixture.wav
 
-Each input is mixed to mono, scaled to a peak of 0.9 and resampled to 24 kHz.
+Each input is mixed to mono, scaled to a peak of 0.9 and resampled to 24 kHz. With --match-input-level the
+separated tracks of a recording are scaled together so that, summed, they have the input recording's RMS
+level; relative levels between speakers are unchanged.
 
 Inputs of at most 120 s take one pass, as in the released model's evaluations. The frozen diarizer runs once over
 the whole input, and one model pass restores each speaker:
@@ -316,19 +318,58 @@ def arrival_order(probabilities: Tensor, channels: list[int]) -> list[int]:
     return sorted(channels, key=lambda c: (first(c), c))
 
 
-def separate(model, wave: Tensor, sample_rate: int, speakers: int | None = None) -> Tensor:
+def reference_waveform(wave: Tensor, sample_rate: int) -> Tensor:
+    """The raw input as 24 kHz mono on the CPU, without the peak scaling used for the model."""
+    wave = wave.detach().float().cpu()
+    if wave.ndim == 1:
+        wave = wave.unsqueeze(0)
+    if wave.ndim != 2:
+        raise ValueError("Expected audio of shape (channels, samples) or (samples,)")
+    wave = wave.mean(dim=0)
+    if sample_rate != SR:
+        wave = torchaudio.functional.resample(wave, sample_rate, SR)
+    return wave
+
+
+def match_mixture_level(tracks: Tensor, mixture: Tensor) -> Tensor:
+    """Scale [K, N] tracks by one gain so their sum has the RMS of the mixture [N or 1, N]."""
+    if tracks.numel() == 0 or mixture.numel() == 0:
+        return tracks
+    length = min(tracks.size(-1), mixture.numel())
+    if length == 0:
+        return tracks
+    out_sum = tracks[..., :length].sum(dim=0).float()
+    reference = mixture[..., :length].to(device=out_sum.device, dtype=torch.float32)
+    out_rms = out_sum.square().mean().sqrt()
+    reference_rms = reference.square().mean().sqrt()
+    if not bool(torch.isfinite(out_rms)) or not bool(torch.isfinite(reference_rms)):
+        return tracks
+    if out_rms <= 0 or reference_rms <= 0:
+        return tracks
+    return tracks * (reference_rms / out_rms).to(dtype=tracks.dtype)
+
+
+def separate(model, wave: Tensor, sample_rate: int, speakers: int | None = None,
+             match_input_level: bool = False) -> Tensor:
     """[C, N] or [N] audio at sample_rate -> the speakers' tracks [K, N24] at 24 kHz, in order of arrival: one pass
     for inputs of at most 120 s (detected speakers, or the `speakers` most active channels), separate_recording for
-    longer ones. K can be 0 for a long recording in which no window detects a speaker."""
+    longer ones. K can be 0 for a long recording in which no window detects a speaker. With match_input_level, all
+    tracks are scaled together so they sum to the RMS of the raw input (before its peak normalization)."""
+    raw = wave
     wave = prepare(wave, sample_rate)[0]
     if wave.numel() <= MAX_SECONDS * SR:
-        return separate_known(model, wave, speakers) if speakers else separate_window(model, wave)[0]
-    if speakers:
+        tracks = separate_known(model, wave, speakers) if speakers else separate_window(model, wave)[0]
+    elif speakers:
         raise ValueError(f"A known speaker count is for inputs of at most {MAX_SECONDS:g} s")
-    probabilities = diarize(model, wave, SR)
-    tracks, _ = separate_recording(model, wave, probabilities)
-    order = arrival_order(probabilities, list(tracks))
-    return torch.stack([tracks[c] for c in order]) if order else torch.zeros(0, wave.numel() // HOP * HOP)
+    else:
+        probabilities = diarize(model, wave, SR)
+        tracks_by_channel, _ = separate_recording(model, wave, probabilities)
+        order = arrival_order(probabilities, list(tracks_by_channel))
+        tracks = (torch.stack([tracks_by_channel[c] for c in order]) if order
+                  else torch.zeros(0, wave.numel() // HOP * HOP))
+    if match_input_level:
+        tracks = match_mixture_level(tracks, reference_waveform(raw, sample_rate))
+    return tracks
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -346,12 +387,17 @@ def main(argv: list[str] | None = None) -> None:
                              "trained and evaluated with)")
     parser.add_argument("--speakers", type=int, help="known speaker count (inputs of at most 120 s)")
     parser.add_argument("--enrollment", type=Path, help="enrollment utterance of the one speaker to extract")
+    parser.add_argument("--match-input-level", action="store_true",
+                        help="scale the speaker tracks together so they sum to the input recording's RMS level "
+                             "(multi-speaker separation only)")
     parser.add_argument("inputs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.speakers is not None and args.speakers < 1:
         parser.error("--speakers must be positive")
     if args.speakers and args.enrollment:
         parser.error("--speakers and --enrollment exclude each other")
+    if args.match_input_level and args.enrollment:
+        parser.error("--match-input-level is not available with --enrollment")
     model = load_model(args.model, args.device, args.diarizer, args.ssl_attention)
     enrollment = verifier = None
     if args.enrollment:
@@ -371,7 +417,7 @@ def main(argv: list[str] | None = None) -> None:
             torchaudio.save(str(args.output_dir / f"{path.stem}_target.wav"), track[None], SR)
             print(f"{path} -> {args.output_dir}/{path.stem}_target.wav ({record['mode']})")
             continue
-        tracks = separate(model, wave, rate, args.speakers)
+        tracks = separate(model, wave, rate, args.speakers, match_input_level=args.match_input_level)
         for k, track in enumerate(tracks):
             torchaudio.save(str(args.output_dir / f"{path.stem}_speaker{k + 1}.wav"), track[None], SR)
         print(f"{path} -> {len(tracks)} speaker(s) in {args.output_dir} ({tracks.size(-1) / SR:.2f} s)")
