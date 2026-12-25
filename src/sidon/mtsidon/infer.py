@@ -166,17 +166,18 @@ def select_target(model, wave: Tensor, enrollment: Tensor, enrollment_rate: int,
 # ---- any length ----
 
 @torch.inference_mode()
-def diarize(model, wave: Tensor, sample_rate: int) -> Tensor:
+def diarize(model, wave: Tensor, sample_rate: int, *, refresh_cache: bool = True) -> Tensor:
     """One streaming pass of the diarizer over a whole mono recording [N] -> speaker probabilities [t10, n_spk] at
-    10 ms on the CPU. A channel names the same speaker over the recording."""
-    from sidon.model.mtsidon.sortformer_streaming import stream_probabilities
+    10 ms on the CPU. Pass refresh_cache=False for the original NeMo cache scoring."""
+    from sidon.model.mtsidon.sortformer_streaming import StreamingConfig, stream_probabilities
 
     sortformer = model.diarizer.sortformer
     rate = sortformer.cfg.sample_rate
     wave16 = wave.float() if sample_rate == rate else torchaudio.functional.resample(wave.float(), sample_rate, rate)
     peak = wave16.abs().max()
     wave16 = wave16 / peak * 0.9 if peak > 0 else wave16
-    return stream_probabilities(sortformer, wave16.to(model.device)).float().cpu()
+    config = StreamingConfig(refresh_cache=refresh_cache)
+    return stream_probabilities(sortformer, wave16.to(model.device), sc=config).float().cpu()
 
 
 def plan_windows(duration_s: float, window_s: float = 30.0, hop_s: float = 30.0) -> list[float]:
@@ -290,7 +291,8 @@ def decode_latent(model, latent: Tensor, chunk: int = 1500, context: int = 25) -
 
 @torch.inference_mode()
 def separate_recording(model, wave: Tensor, probabilities: Tensor | None = None, window_s: float = 30.0,
-                       hop_s: float = 30.0) -> tuple[dict[int, Tensor], list[tuple[float, list[int]]]]:
+                       hop_s: float = 30.0, *, refresh_cache: bool = True
+                       ) -> tuple[dict[int, Tensor], list[tuple[float, list[int]]]]:
     """A recording of any length. wave [N] at 24 kHz; probabilities: diarize(model, wave, 24000), computed here when
     not given. Returns channel -> track (the recording's length cut to whole 20-ms frames) for every channel some
     window restored, and per window its start in seconds and its channels."""
@@ -299,7 +301,7 @@ def separate_recording(model, wave: Tensor, probabilities: Tensor | None = None,
         raise ValueError("The input is shorter than 1 s")
     wave = wave[:samples]
     if probabilities is None:
-        probabilities = diarize(model, wave, SR)
+        probabilities = diarize(model, wave, SR, refresh_cache=refresh_cache)
     starts = plan_windows(samples / SR, window_s, hop_s)
     windows = window_latents(model, wave, probabilities, starts, window_s)
     latents = join_windows(model, windows, samples // HOP)
@@ -316,7 +318,8 @@ def arrival_order(probabilities: Tensor, channels: list[int]) -> list[int]:
     return sorted(channels, key=lambda c: (first(c), c))
 
 
-def separate(model, wave: Tensor, sample_rate: int, speakers: int | None = None) -> Tensor:
+def separate(model, wave: Tensor, sample_rate: int, speakers: int | None = None, *,
+             refresh_cache: bool = True) -> Tensor:
     """[C, N] or [N] audio at sample_rate -> the speakers' tracks [K, N24] at 24 kHz, in order of arrival: one pass
     for inputs of at most 120 s (detected speakers, or the `speakers` most active channels), separate_recording for
     longer ones. K can be 0 for a long recording in which no window detects a speaker."""
@@ -325,7 +328,7 @@ def separate(model, wave: Tensor, sample_rate: int, speakers: int | None = None)
         return separate_known(model, wave, speakers) if speakers else separate_window(model, wave)[0]
     if speakers:
         raise ValueError(f"A known speaker count is for inputs of at most {MAX_SECONDS:g} s")
-    probabilities = diarize(model, wave, SR)
+    probabilities = diarize(model, wave, SR, refresh_cache=refresh_cache)
     tracks, _ = separate_recording(model, wave, probabilities)
     order = arrival_order(probabilities, list(tracks))
     return torch.stack([tracks[c] for c in order]) if order else torch.zeros(0, wave.numel() // HOP * HOP)
@@ -344,6 +347,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="attention backend for a release directory (default: the release's; w2vbert_fast "
                              "needs the w2v-bert-fast package and CUDA, and is the backend the released model was "
                              "trained and evaluated with)")
+    parser.add_argument("--no-refresh-cache", dest="refresh_cache", action="store_false",
+                        help="use the original speaker cache on recordings longer than 120 s")
     parser.add_argument("--speakers", type=int, help="known speaker count (inputs of at most 120 s)")
     parser.add_argument("--enrollment", type=Path, help="enrollment utterance of the one speaker to extract")
     parser.add_argument("inputs", type=Path, nargs="+")
@@ -371,7 +376,7 @@ def main(argv: list[str] | None = None) -> None:
             torchaudio.save(str(args.output_dir / f"{path.stem}_target.wav"), track[None], SR)
             print(f"{path} -> {args.output_dir}/{path.stem}_target.wav ({record['mode']})")
             continue
-        tracks = separate(model, wave, rate, args.speakers)
+        tracks = separate(model, wave, rate, args.speakers, refresh_cache=args.refresh_cache)
         for k, track in enumerate(tracks):
             torchaudio.save(str(args.output_dir / f"{path.stem}_speaker{k + 1}.wav"), track[None], SR)
         print(f"{path} -> {len(tracks)} speaker(s) in {args.output_dir} ({tracks.size(-1) / SR:.2f} s)")
