@@ -433,14 +433,16 @@ class LongFormTests(unittest.TestCase):
         wave = noise(3 * SR, scale=0.05)
         seen = []
 
-        def stream(sortformer, wave16):
-            seen.append((sortformer, wave16.clone()))
+        def stream(sortformer, wave16, *, sc):
+            seen.append((sortformer, wave16.clone(), sc.refresh_cache))
             return torch.full((300, 4), 0.25, dtype=torch.float64)
 
         with patch("sidon.model.mtsidon.sortformer_streaming.stream_probabilities", side_effect=stream):
             p = infer.diarize(model, wave, SR)
+            infer.diarize(model, wave, SR, refresh_cache=False)
         self.assertEqual((tuple(p.shape), p.dtype), ((300, 4), torch.float32))
-        ((sortformer, wave16),) = seen
+        self.assertEqual([item[2] for item in seen], [True, False])
+        sortformer, wave16, _ = seen[0]
         self.assertIs(sortformer, model.diarizer.sortformer)
         self.assertEqual(tuple(wave16.shape), (48000,))
         self.assertAlmostEqual(float(wave16.abs().max()), 0.9, places=5)
