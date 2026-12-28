@@ -426,7 +426,7 @@ can be used to pick a single target speaker.
   is taken.
 - **Long inputs** — recordings of up to 120 s are processed in one pass, as in
   the released model's evaluations. Longer ones are diarized as a whole in
-  streaming mode, so that a channel keeps its speaker, and restored in 30 s
+  streaming mode to track each speaker across chunks, and restored in 30 s
   windows whose latents are joined per speaker before decoding. This path was
   not part of those evaluations.
 
@@ -499,6 +499,15 @@ is downloaded with
 `<name>_speaker<k>.wav`, in order of arrival, or `<name>_target.wav`, at 24 kHz.
 The diarizer's weights are downloaded from NVIDIA's repository on first use
 (`--diarizer` names a local `.nemo` file instead).
+
+On recordings longer than 120 s, the streaming diarizer gives recent clear
+speech extra weight when its cache already represents all eight channels.
+It also gives the strongest older examples on each such active channel (up to
+16 by default) a bonus to help recognize returning speakers.
+It cannot guarantee a stable assignment. The restoration windows are unchanged.
+Use `--no-refresh-cache` or pass `refresh_cache=False` to `diarize`, `separate`
+or `separate_recording` in `sidon.mtsidon.infer` to use the original NeMo
+selection rule. Externally supplied probabilities bypass diarization.
 
 The released model was trained and evaluated with the attention kernels of
 [w2v-bert-fast](https://github.com/Wataru-Nakata/w2v-bert-fast) (CUDA only).
