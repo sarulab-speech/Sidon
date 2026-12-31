@@ -497,6 +497,9 @@ python -m sidon.mtsidon.infer --model ./release --output-dir ./out --enrollment 
 is downloaded with
 `huggingface-cli download sarulab-speech/MT-Sidon --local-dir release`. The outputs are
 `<name>_speaker<k>.wav`, in order of arrival, or `<name>_target.wav`, at 24 kHz.
+`--match-input-level` scales all speaker tracks of a recording by one gain so that, summed, they have the
+raw input recording's RMS level; the default leaves the model's output levels unchanged. The option is
+for multi-speaker separation and is not available with `--enrollment`.
 The diarizer's weights are downloaded from NVIDIA's repository on first use
 (`--diarizer` names a local `.nemo` file instead).
 
